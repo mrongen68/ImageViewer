@@ -1,7 +1,7 @@
 import pygame
 import math
-import sys
 import random
+import sys
 
 # Initialize Pygame
 pygame.init()
@@ -158,24 +158,138 @@ class Lander:
                 (inner_flame[0], inner_flame[1] + flame_length * 0.6)
             ])
 
-class Platform:
-    def __init__(self, x, y, width, points):
-        self.x = x
-        self.y = y
-        self.width = width
-        self.points = points
+class Terrain:
+    def __init__(self):
+        self.points = []
+        self.landing_zones = []
+        self.generate_terrain()
         
+    def generate_terrain(self):
+        # Start with base height
+        base_height = HEIGHT - 150
+        
+        # Create terrain points
+        num_points = 100
+        self.points = []
+        
+        for i in range(num_points + 1):
+            x = (WIDTH / num_points) * i
+            
+            # Create varied terrain with mountains and valleys
+            height_variation = 0
+            
+            # Add multiple sine waves for natural looking terrain
+            height_variation += math.sin(i * 0.3) * 40
+            height_variation += math.sin(i * 0.15) * 60
+            height_variation += math.sin(i * 0.05) * 30
+            
+            # Add some randomness
+            height_variation += random.uniform(-15, 15)
+            
+            # Create a crater around x = 700
+            crater_center = 700
+            crater_width = 150
+            dist_from_crater = abs(x - crater_center)
+            if dist_from_crater < crater_width:
+                # Parabolic crater shape
+                crater_depth = 80 * (1 - (dist_from_crater / crater_width) ** 2)
+                height_variation += crater_depth
+            
+            y = base_height + height_variation
+            self.points.append((x, y))
+        
+        # Find flat landing zones
+        self.find_landing_zones()
+    
+    def find_landing_zones(self):
+        self.landing_zones = []
+        min_landing_width = 50
+        max_slope = 3  # Maximum height difference for landing zone
+        
+        i = 0
+        while i < len(self.points) - 5:
+            # Check if next few points are relatively flat
+            start_y = self.points[i][1]
+            is_flat = True
+            flat_length = 0
+            
+            for j in range(i, min(i + 10, len(self.points))):
+                if abs(self.points[j][1] - start_y) > max_slope:
+                    is_flat = False
+                    break
+                flat_length = self.points[j][0] - self.points[i][0]
+            
+            if is_flat and flat_length >= min_landing_width:
+                # Found a landing zone
+                self.landing_zones.append({
+                    'start_x': self.points[i][0],
+                    'end_x': self.points[i][0] + flat_length,
+                    'y': start_y,
+                    'points': int(1000 - abs(start_y - (HEIGHT - 150)) * 2)  # Score based on difficulty
+                })
+                i += 10
+            else:
+                i += 1
+    
     def draw(self, screen):
-        # Platform surface
-        pygame.draw.rect(screen, GREEN, (self.x, self.y, self.width, 5))
-        # Support
-        pygame.draw.line(screen, DARK_GRAY, 
-                        (self.x + self.width // 2, self.y + 5),
-                        (self.x + self.width // 2, HEIGHT - 50), 3)
-        # Point indicator
-        font = pygame.font.Font(None, 24)
-        text = font.render(f"{self.points} pts", True, CYAN)
-        screen.blit(text, (self.x + self.width // 2 - text.get_width() // 2, self.y - 25))
+        # Draw the moon surface
+        if len(self.points) > 1:
+            pygame.draw.polygon(screen, DARK_GRAY, 
+                              self.points + [(WIDTH, HEIGHT), (0, HEIGHT)])
+            pygame.draw.lines(screen, GRAY, False, self.points, 2)
+        
+        # Highlight landing zones
+        for zone in self.landing_zones:
+            # Draw landing zone in green
+            pygame.draw.line(screen, GREEN, 
+                           (zone['start_x'], zone['y']), 
+                           (zone['end_x'], zone['y']), 4)
+            
+            # Draw point indicator
+            font = pygame.font.Font(None, 20)
+            text = font.render(f"{zone['points']} pts", True, CYAN)
+            mid_x = (zone['start_x'] + zone['end_x']) / 2
+            screen.blit(text, (mid_x - text.get_width() // 2, zone['y'] - 25))
+    
+    def get_height_at_x(self, x):
+        # Get terrain height at specific x coordinate
+        if x <= 0:
+            return self.points[0][1]
+        if x >= WIDTH:
+            return self.points[-1][1]
+        
+        # Find the two points that x is between
+        for i in range(len(self.points) - 1):
+            if self.points[i][0] <= x <= self.points[i + 1][0]:
+                # Linear interpolation
+                x1, y1 = self.points[i]
+                x2, y2 = self.points[i + 1]
+                t = (x - x1) / (x2 - x1)
+                return y1 + (y2 - y1) * t
+        
+        return self.points[-1][1]
+    
+    def check_landing(self, lander_x, lander_y, lander_angle, lander_speed):
+        # Check if lander is on a landing zone
+        terrain_height = self.get_height_at_x(lander_x)
+        
+        # Check if touching terrain
+        if lander_y + 15 >= terrain_height:
+            # Check if on a designated landing zone
+            for zone in self.landing_zones:
+                if (zone['start_x'] <= lander_x <= zone['end_x'] and
+                    abs(lander_y + 15 - zone['y']) < 5):
+                    
+                    # Check landing conditions
+                    if lander_speed < MAX_LANDING_SPEED and abs(lander_angle) < MAX_LANDING_ANGLE:
+                        return 'landed', zone['points']
+                    else:
+                        return 'crashed', 0
+            
+            # Not on landing zone = crash
+            return 'crashed', 0
+        
+        return 'flying', 0
 
 class Game:
     def __init__(self):
@@ -188,11 +302,7 @@ class Game:
         
     def reset_game(self):
         self.lander = Lander(WIDTH // 2, 50)
-        self.platforms = [
-            Platform(WIDTH // 2 - 40, HEIGHT - 100, 80, 500),
-            Platform(150, HEIGHT - 150, 60, 300),
-            Platform(WIDTH - 210, HEIGHT - 200, 60, 300),
-        ]
+        self.terrain = Terrain()
         self.score = 0
         self.game_over = False
         self.message = ""
@@ -200,62 +310,52 @@ class Game:
                      for _ in range(100)]
         
     def check_landing(self):
-        lander_bottom = self.lander.y + 15
-        lander_left = self.lander.x - 20
-        lander_right = self.lander.x + 20
+        speed = math.sqrt(self.lander.vx**2 + self.lander.vy**2)
+        status, points = self.terrain.check_landing(
+            self.lander.x, self.lander.y, 
+            self.lander.angle, speed
+        )
         
-        for platform in self.platforms:
-            if (lander_bottom >= platform.y and lander_bottom <= platform.y + 5 and
-                lander_left >= platform.x and lander_right <= platform.x + platform.width):
-                
-                speed = math.sqrt(self.lander.vx**2 + self.lander.vy**2)
-                angle = abs(self.lander.angle)
-                
-                if speed < MAX_LANDING_SPEED and angle < MAX_LANDING_ANGLE:
-                    self.lander.landed = True
-                    self.score += platform.points
-                    bonus = int((MAX_LANDING_SPEED - speed) * 100)
-                    self.score += bonus
-                    fuel_bonus = int(self.lander.fuel)
-                    self.score += fuel_bonus
-                    self.message = f"Perfect Landing! +{platform.points + bonus + fuel_bonus} points"
-                    # Create celebration particles
-                    for _ in range(30):
-                        self.lander.particles.append(Particle(
-                            self.lander.x + (random.random() * 40 - 20),
-                            self.lander.y,
-                            random.random() * 4 - 2,
-                            -random.random() * 5,
-                            [GREEN, CYAN, YELLOW][_ % 3],
-                            40
-                        ))
-                else:
-                    self.lander.crashed = True
-                    self.message = "Crashed! Too fast or wrong angle!"
-                    # Create crash particles
-                    for _ in range(50):
-                        self.lander.particles.append(Particle(
-                            self.lander.x,
-                            self.lander.y,
-                            random.random() * 8 - 4,
-                            -random.random() * 8,
-                            [RED, ORANGE, YELLOW][_ % 3],
-                            60
-                        ))
-                self.game_over = True
-                return
-                
-        # Check if crashed into ground
-        if self.lander.y > HEIGHT - 50:
+        if status == 'landed':
+            self.lander.landed = True
+            self.score += points
+            bonus = int((MAX_LANDING_SPEED - speed) * 100)
+            self.score += bonus
+            fuel_bonus = int(self.lander.fuel)
+            self.score += fuel_bonus
+            self.message = f"Perfect Landing! +{points + bonus + fuel_bonus} points"
+            # Create celebration particles
+            for _ in range(30):
+                self.lander.particles.append(Particle(
+                    self.lander.x + (random.random() * 40 - 20),
+                    self.lander.y,
+                    random.random() * 4 - 2,
+                    -random.random() * 5,
+                    [GREEN, CYAN, YELLOW][_ % 3],
+                    40
+                ))
+            self.game_over = True
+        elif status == 'crashed':
             self.lander.crashed = True
-            self.message = "Crashed into the ground!"
+            self.message = "Crashed! Too fast, wrong angle, or not on landing zone!"
+            # Create crash particles
+            for _ in range(50):
+                self.lander.particles.append(Particle(
+                    self.lander.x,
+                    self.lander.y,
+                    random.random() * 8 - 4,
+                    -random.random() * 8,
+                    [RED, ORANGE, YELLOW][_ % 3],
+                    60
+                ))
             self.game_over = True
             
         # Check if out of bounds
-        if self.lander.x < 0 or self.lander.x > WIDTH:
-            self.lander.crashed = True
-            self.message = "Lost in space!"
-            self.game_over = True
+        if self.lander.x < 0 or self.lander.x > WIDTH or self.lander.y > HEIGHT:
+            if not self.game_over:
+                self.lander.crashed = True
+                self.message = "Lost in space!"
+                self.game_over = True
             
     def run(self):
         running = True
@@ -306,12 +406,8 @@ class Game:
             pygame.draw.circle(self.screen, (brightness, brightness, brightness), 
                              (int(star[0]), int(star[1])), 1)
         
-        # Moon surface
-        pygame.draw.rect(self.screen, DARK_GRAY, (0, HEIGHT - 50, WIDTH, 50))
-        
-        # Platforms
-        for platform in self.platforms:
-            platform.draw(self.screen)
+        # Moon terrain
+        self.terrain.draw(self.screen)
             
         # Lander
         self.lander.draw(self.screen)
@@ -324,7 +420,8 @@ class Game:
         speed_text = self.small_font.render(f"Speed: {speed:.1f}", True, WHITE)
         self.screen.blit(speed_text, (10, 35))
         
-        altitude = HEIGHT - 50 - self.lander.y
+        terrain_height = self.terrain.get_height_at_x(self.lander.x)
+        altitude = terrain_height - self.lander.y
         alt_text = self.small_font.render(f"Altitude: {int(altitude)}", True, WHITE)
         self.screen.blit(alt_text, (10, 60))
         
